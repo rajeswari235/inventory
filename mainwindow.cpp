@@ -15,8 +15,8 @@ MainWindow::MainWindow(QWidget *parent)
     qDebug() << "Default connection exists:"
              << QSqlDatabase::contains(); // empty name
 
-    QSqlDatabase db = QSqlDatabase::database("inventory_connection");
-    qDebug() << "DB open:" << db.isOpen();
+//    QSqlDatabase db = QSqlDatabase::database("inventory_connection");
+//    qDebug() << "DB open:" << db.isOpen();
     QMenu *menu = new QMenu(this);
     QAction *Home = new QAction("Home",this);
     QAction *Purchase = new QAction("Purchase", this);
@@ -54,7 +54,7 @@ MainWindow::MainWindow(QWidget *parent)
             ui->purchaseTable->setItem(row, col, new QTableWidgetItem(""));
         }
 
-        lastAddedRow = row;
+       // lastAddedRow = row;
 
     });
 
@@ -67,17 +67,17 @@ MainWindow::MainWindow(QWidget *parent)
             ui->salesTable->setItem(row, col, new QTableWidgetItem(""));
         }
 
-        lastAddedRow = row;
+        //lastAddedRow = row;
     });
 
     connect(ui->pushButton_savePurchase,&QPushButton::clicked,this,[=](){
-        saveLastRow(ui->purchaseTable, "purchase", lastAddedRow);
-        lastAddedRow = -1;
+        saveAllRows(ui->purchaseTable, "purchase");
+        //lastAddedRow = -1;
 
     });
     connect(ui->pushButton_saveSale,&QPushButton::clicked,this,[=](){
-        saveLastRow(ui->salesTable, "sale", lastAddedRow);
-        lastAddedRow = -1;
+        saveAllRows(ui->salesTable, "sale");
+       // lastAddedRow = -1;
     });
 
     connect(ui->searchEdit, &QLineEdit::returnPressed,this, &MainWindow::searchInTable);
@@ -135,12 +135,10 @@ void MainWindow::avaibleItems()
 {
     ui->stackedWidget->setCurrentIndex(0);
 
-    //Table setup
+    // Table setup
     ui->stockTableWidget->setColumnCount(2);
     ui->stockTableWidget->setHorizontalHeaderLabels({"Product","Quantity"});
-
-    ui->stockTableWidget->horizontalHeader()
-        ->setSectionResizeMode(QHeaderView::Stretch);
+    ui->stockTableWidget->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
 
     QFont font = ui->stockTableWidget->horizontalHeader()->font();
     font.setBold(true);
@@ -148,7 +146,6 @@ void MainWindow::avaibleItems()
 
     ui->stockTableWidget->setRowCount(0);
 
-    // DB connection
     QSqlDatabase db = QSqlDatabase::database("inventory_connection");
 
     if(!db.isOpen())
@@ -159,36 +156,8 @@ void MainWindow::avaibleItems()
 
     QSqlQuery query(db);
 
-    // recreate view (to get latest data)
-    query.exec("DROP VIEW IF EXISTS stock");
-
-//    if(!query.exec(
-//        "CREATE VIEW stock AS "
-//        "SELECT product, SUM(p_qty) - SUM(s_qty) AS Quantity "
-//        "FROM ( "
-//            "SELECT LOWER(product) AS product, quantity AS p_qty, 0 AS s_qty FROM purchase "
-//            "UNION ALL "
-//            "SELECT LOWER(product), 0, quantity FROM sale "
-//        ") "
-//        "GROUP BY product"))
-    if(!query.exec(
-        "CREATE VIEW stock AS "
-        "SELECT product, SUM(p_qty) - SUM(s_qty) AS Quantity "
-        "FROM ( "
-            "SELECT LOWER(product) AS product, quantity AS p_qty, 0 AS s_qty FROM purchase "
-            "UNION ALL "
-            "SELECT LOWER(product), 0, quantity FROM sale "
-        ") "
-        "GROUP BY product "
-        "HAVING Quantity > 0"
-    ))
-    {
-        qDebug() << "View Error:" << query.lastError();
-        return;
-    }
-
-    // Fetch from view
-    if(!query.exec("SELECT product, Quantity FROM stock"))
+    // Direct query from view (filter here instead of recreating view)
+    if(!query.exec("SELECT product, Quantity FROM stock WHERE Quantity > 0"))
     {
         qDebug() << "Stock Query Error:" << query.lastError();
         return;
@@ -300,8 +269,6 @@ void MainWindow::getSalesData()
 void MainWindow::searchInTable()
 {
     QString text = ui->searchEdit->text();
-
-
     if(text.isEmpty())
         return;
 
@@ -394,7 +361,7 @@ void MainWindow::highlightSearchResult()
         // clear previous
         for (auto &p : searchResults)
         {
-            auto oldItem = ui->purchaseTable->item(p.first, p.second);
+            auto oldItem = ui->purchaseTable->item(p.first,p.second);
             if (oldItem)
                 oldItem->setBackground(Qt::white);
         }
@@ -494,14 +461,12 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         on_upButton_clicked();
     }
 
-    // Call base class (important)
+    // Call base class
     QMainWindow::keyPressEvent(event);
 }
 bool MainWindow::initializeDb()
 {
     QString dbName = "inventory_connection";
-   // QString dbFilePath = "stock.db";
-
     QSqlDatabase db;
 
     if (!QSqlDatabase::contains(dbName)) {
@@ -511,41 +476,38 @@ bool MainWindow::initializeDb()
     }
 
     QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        QDir().mkpath(dir); // ensure folder exists
+    QDir().mkpath(dir);
 
-        QString dbFilePath = dir + "/stock.db";
-        db.setDatabaseName(dbFilePath);
+    QString dbFilePath = dir + "/stock.db";
+    //db.setDatabaseName("dbFilePath");
+    db.setDatabaseName("stock.db");
 
-        qDebug() << "DB Path:" << dbFilePath;
-
+    qDebug() << "DB Path:" << dbFilePath;
 
     if (!db.open()) {
         QMessageBox::critical(this, "Database Error",
-            "Failed to open database:\n" + db.lastError().text());
+                              "Failed to open database:\n" + db.lastError().text());
         return false;
     }
 
     QSqlQuery query(db);
 
-    // Purchase table
+    // Tables
     query.exec("CREATE TABLE IF NOT EXISTS purchase ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "vendor TEXT,"
                "product TEXT,"
                "quantity INTEGER)");
 
-    // Sale table
     query.exec("CREATE TABLE IF NOT EXISTS sale ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "customer TEXT,"
                "product TEXT,"
                "quantity INTEGER)");
 
-    // Stock view
-    query.exec("DROP VIEW IF EXISTS stock");
-
-    query.exec(
-        "CREATE VIEW stock AS "
+    // ✅ Create view ONLY if not exists (no drop needed)
+    if(!query.exec(
+        "CREATE VIEW IF NOT EXISTS stock AS "
         "SELECT product, SUM(p_qty) - SUM(s_qty) AS Quantity "
         "FROM ( "
             "SELECT LOWER(product) AS product, quantity AS p_qty, 0 AS s_qty FROM purchase "
@@ -553,117 +515,116 @@ bool MainWindow::initializeDb()
             "SELECT LOWER(product), 0, quantity FROM sale "
         ") "
         "GROUP BY product"
-    );
-
-    QSqlQuery q(db);
-    q.exec("SELECT * FROM stock");
-
-
+    )) {
+        qDebug() << "View Creation Error:" << query.lastError();
+    }
 
     return true;
 }
-void MainWindow::saveLastRow(QTableWidget *table, const QString &tableName, int row)
+void MainWindow::saveAllRows(QTableWidget *table, const QString &tableName)
 {
     QSqlDatabase db = QSqlDatabase::database("inventory_connection");
 
-    if(row < 0)
+    if (!db.isOpen())
     {
-        row = table->rowCount() - 1; // last row
-    }
-
-    if(row < 0 || !db.isOpen())
-    {
-       qDebug()<<"it is executing";
+        qDebug() << "DB not open";
         return;
-}
+    }
 
     QSqlQuery query(db);
 
-    auto col0 = table->item(row, 1); // vendor/customer
-    auto col1 = table->item(row, 2); // product
-    auto col2 = table->item(row, 3); // quantity
-
-    if(col0 && col1 && col2 &&
-       !col0->text().isEmpty() &&
-       !col1->text().isEmpty() &&
-       !col2->text().isEmpty())
+    for(int row = 0; row < table->rowCount(); row++)
     {
-        QString product = col1->text().toLower(); // normalize
+        auto col0 = table->item(row, 1); // vendor/customer
+        auto col1 = table->item(row, 2); // product
+        auto col2 = table->item(row, 3); // quantity
 
-        // VALIDATION for SALE
+        // Skip empty rows
+        if(!(col0 && col1 && col2) ||
+           col0->text().isEmpty() ||
+           col1->text().isEmpty() ||
+           col2->text().isEmpty())
+        {
+            continue;
+        }
+
+        QString product = col1->text().toLower();
+        int enteredQty = col2->text().toInt();
+
+        //OPTIONAL: Skip already saved rows (basic check)
+        QSqlQuery checkInsert(db);
+        checkInsert.prepare(
+            tableName == "purchase" ?
+            "SELECT COUNT(*) FROM purchase WHERE vendor=? AND product=? AND quantity=?" :
+            "SELECT COUNT(*) FROM sale WHERE customer=? AND product=? AND quantity=?"
+        );
+
+        checkInsert.addBindValue(col0->text());
+        checkInsert.addBindValue(product);
+        checkInsert.addBindValue(enteredQty);
+
+        if(checkInsert.exec() && checkInsert.next())
+        {
+            if(checkInsert.value(0).toInt() > 0)
+                continue; // already saved
+        }
+
+        // SALE VALIDATION
         if(tableName == "sale")
         {
-            QSqlQuery checkQuery(db);
+            QSqlQuery stockQuery(db);
+            stockQuery.prepare("SELECT Quantity FROM stock WHERE LOWER(product)=?");
+            stockQuery.addBindValue(product);
 
-            checkQuery.prepare(
-                "SELECT Quantity FROM stock WHERE LOWER(product) = ?"
-            );
-
-            checkQuery.addBindValue(product);
-
-            if(!checkQuery.exec())
+            if(!stockQuery.exec() || !stockQuery.next())
             {
-                qDebug() << "Stock Check Error:" << checkQuery.lastError();
-                return;
-            }
-
-            if(!checkQuery.next())
-            {
-                // product not found in stock
                 QMessageBox::warning(this, "Invalid Sale",
-                    "Product not available in stock!");
-
-                return;
+                                     "Product not available: " + product);
+                continue;
             }
 
-            int availableQty = checkQuery.value(0).toInt();
-            int enteredQty = col2->text().toInt();
+            int availableQty = stockQuery.value(0).toInt();
+
             if(availableQty <= 0)
             {
-                // no stock left
                 QMessageBox::warning(this, "Out of Stock",
-                    "No quantity available for this product!");
-
-                return;
+                                     "No stock for: " + product);
+                continue;
             }
+
             if(enteredQty > availableQty)
             {
                 QMessageBox::warning(this, "Invalid Quantity",
-                    "Entered quantity exceeds available stock!");
-                return;
+                                     "Exceeds stock for: " + product);
+                continue;
             }
         }
 
-        // Insert
-        QString queryStr;
-
-        if(tableName == "purchase")
-            queryStr = "INSERT INTO purchase (vendor, product, quantity) VALUES (?, ?, ?)";
-        else
-            queryStr = "INSERT INTO sale (customer, product, quantity) VALUES (?, ?, ?)";
+        // INSERT
+        QString queryStr =
+            (tableName == "purchase") ?
+            "INSERT INTO purchase (vendor, product, quantity) VALUES (?, ?, ?)" :
+            "INSERT INTO sale (customer, product, quantity) VALUES (?, ?, ?)";
 
         query.prepare(queryStr);
         query.addBindValue(col0->text());
         query.addBindValue(product);
-        query.addBindValue(col2->text());
+        query.addBindValue(enteredQty);
 
         if(!query.exec())
         {
             qDebug() << "Insert Error:" << query.lastError();
-            return;
+            continue;
         }
-
-        qDebug() << "Row inserted successfully";
-
-        if(tableName == "purchase")
-            loadPurchaseTable();
-        else
-            getSalesData();
     }
+
+    qDebug() << "All rows processed";
+
+    // Refresh UI
+    if(tableName == "purchase")
+        loadPurchaseTable();
     else
-    {
-        qDebug() << "Empty fields, not inserting";
-    }
+        getSalesData();
 }
 
 void MainWindow::deleteRecord(QTableWidget *table, const QString &tableName)

@@ -38,9 +38,10 @@ private slots:
     void loadPurchaseTable();
     void getSalesData();
     void searchInTable();
-    void saveLastRow(QTableWidget *table, const QString &tableName, int row);
+    void saveAllRows(QTableWidget *table, const QString &tableName);
     void deleteRecord(QTableWidget *table, const QString &tableName);
     void clearTableHighlight(QTableWidget *table);
+
 
 
 protected:
